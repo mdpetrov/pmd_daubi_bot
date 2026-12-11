@@ -4,6 +4,7 @@ import time
 from copy import deepcopy
 from pathlib import Path
 from pmd_daubi_bot.time_conversion import DEFAULT_TIMEZONE
+from pmd_daubi_bot.city_lookup import city_aliases, user_city
 
 class ParamsOperations(object):
     def __init__(self, config):
@@ -161,13 +162,13 @@ class ParamsOperations(object):
         zones, cities = [], {}
         for user_id in params.get('timezone_user_ids', []):
             user = self.load_user_params(user_id)
-            zone = user.get('timezone') or DEFAULT_TIMEZONE
+            selected = user_city(user)
+            zone = selected['timezone'] if selected else DEFAULT_TIMEZONE
             if zone not in zones:
                 zones.append(zone)
-            city = ' '.join(user.get('city', '').casefold().split())
-            if city:
-                if city in cities and cities[city] != zone:
-                    cities[city] = None  # An ambiguous city must not choose an arbitrary user's zone.
+            for alias in city_aliases(selected) if selected else []:
+                if alias in cities and cities[alias] != zone:
+                    cities[alias] = None
                 else:
-                    cities[city] = zone
+                    cities[alias] = zone
         return zones or [DEFAULT_TIMEZONE], cities

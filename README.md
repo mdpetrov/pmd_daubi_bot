@@ -195,55 +195,59 @@ Python code.
 
 ## Clock-time conversion
 
+Open a private chat with the bot and select `/settings` in the Telegram command
+menu, or press **Settings** under `/start`. The settings menu shows your current
+city. Press **Change city**, type its name as an ordinary message, then choose
+one of the city/country buttons. The bot derives your timezone automatically;
+there is no separate timezone setting or command argument to enter.
+
+Search accepts local-language names and alternate spellings from the bundled
+[GeoNames city dataset](https://github.com/yaph/geonamescache), covering about
+34,000 cities with population over 15,000. Same-name cities are shown separately
+with country and region. To refine a search, you can append a country code and
+region code separated by commas. If a city is missing, try another spelling or
+a nearby larger city. Search and conversion work offline after dependencies
+are installed; no geocoding service is contacted.
+
+Use the Cancel button to return to settings, or send another city name to repeat
+search. Other commands interrupt the search. Legacy `/city` and `/timezone`
+commands open the settings menu and do not accept configuration arguments.
+Settings survive restarts. Old unambiguous city names are resolved through the
+same dataset; timezone-only legacy settings are ignored. Without a selected or
+resolvable city, the default is Moscow (`Europe/Moscow`).
+
 The bot replies to group messages containing simple clock patterns such as
-`18:30`, `18-30`, `18 30`, or `18 часов` (also `час`/`часа`). An hour next to a
-recognized city also works: `6 in Paphos`, `seven in Barcelona`, or `18 в Москве`.
-If the message contains exactly one recognized city and one bare hour, they
-can appear apart: `В Барселоне играем в 18`. Numeric hours use the 24-hour clock;
-English and Russian words one through twelve are supported with a city.
-Slashes are not time separators. Dates and AM/PM are not interpreted.
+`18:30`, `18-30`, `18 30`, or `18 часов` (also `час`/`часа`). A number or an English
+or Russian number-word from one through twelve next to a saved city also works.
+If there is exactly one recognized city and one bare hour in the message, they
+can appear apart. City names and alternate spellings are recognized from the
+cities saved by users in that chat, rather than a global city-name regex.
+Numeric hours use the 24-hour clock. Slashes are not time separators. Dates and
+AM/PM are not interpreted.
 
-Set your source timezone in a private message to the bot:
-
-```text
-/timezone Barcelona
-/timezone Europe/Madrid
-```
-
-With no argument, `/timezone` shows your current setting. A city next to the
-time takes priority, followed by a single recognized city elsewhere in the
-message, then your setting. The fallback is `Europe/Moscow`.
-
-Save your city in private messages. Known city names resolve locally; a custom
-city requires an explicit timezone:
-
-```text
-/city Barcelona
-/city Limassol, Asia/Nicosia
-```
-
-Saved city names become recognized aliases within the user's groups. A city
-configured with conflicting timezones by different users is ignored. Changing
-`/timezone` clears the saved city when its timezone would become stale.
+A city next to the time takes priority, followed by a single recognized city
+elsewhere in the message, then the sender's city. A city alias shared by selected
+cities with conflicting timezones is ignored rather than guessed.
 
 In a group, `/timezones` is read-only: destinations are the distinct current
-timezones of users the bot has observed in that chat. A user without a setting
+timezones of users the bot has observed in that chat. A user without a city
 contributes Moscow. There is no administrator-maintained list and old target
 lists are ignored. Existing saved user/chat associations are imported once per
 chat; Telegram does not provide a complete group member list. The bot then
-tracks new speakers and reads their latest settings locally.
-
-Settings survive bot restarts. Supported
-city aliases cover Moscow, Paphos, Barcelona, Madrid, London, Berlin, Tbilisi,
-and Yerevan in English and Russian; other locations can be configured by IANA
-name. Install `requirements.txt` to supply timezone data on Windows as well.
+tracks new speakers and reads their latest city settings locally.
 
 Conversions use **current** seasonal UTC offsets and show `HH:MM` only, even
 when conversion crosses midnight. Dates in the message have no effect. This
 is a deliberately small pattern recognizer: ordinary pairs of numbers may
 match, and unsupported phrasing may be missed. At most three expressions are
-converted; long output is split into Telegram-sized replies. Converted messages do not also receive a random bot
-reply. No external parsing or city-lookup service is called.
+converted; long output is split into Telegram-sized replies. Converted messages
+do not also receive a random bot reply.
+
+Install the updated requirements, including `geonamescache` and `tzdata`, before
+restarting the bot. At startup the bot registers private commands (`/start`,
+`/settings`, `/add_phrase`) and group commands (`/ready_check`, `/ready_poll`,
+`/timezones`) in Telegram's command menu. Registration failure is logged without
+preventing the bot from starting.
 
 ## Tests
 

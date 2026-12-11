@@ -6,18 +6,6 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
 DEFAULT_TIMEZONE = 'Europe/Moscow'
-CITY_TIMEZONES = {
-    'moscow': DEFAULT_TIMEZONE, 'москва': DEFAULT_TIMEZONE,
-    'москве': DEFAULT_TIMEZONE, 'мск': DEFAULT_TIMEZONE,
-    'paphos': 'Asia/Nicosia', 'пафос': 'Asia/Nicosia', 'пафосе': 'Asia/Nicosia',
-    'barcelona': 'Europe/Madrid', 'барселона': 'Europe/Madrid',
-    'барселоне': 'Europe/Madrid', 'madrid': 'Europe/Madrid',
-    'мадрид': 'Europe/Madrid', 'мадриде': 'Europe/Madrid',
-    'london': 'Europe/London', 'лондон': 'Europe/London', 'лондоне': 'Europe/London',
-    'berlin': 'Europe/Berlin', 'берлин': 'Europe/Berlin', 'берлине': 'Europe/Berlin',
-    'tbilisi': 'Asia/Tbilisi', 'тбилиси': 'Asia/Tbilisi',
-    'yerevan': 'Asia/Yerevan', 'ереван': 'Asia/Yerevan', 'ереване': 'Asia/Yerevan',
-}
 _WORDS = dict(zip(
     'one two three four five six seven eight nine ten eleven twelve'.split(), range(1, 13)
 ))
@@ -29,7 +17,7 @@ _CLOCK = _HOUR + r'(?:\s*[:\-–—]\s*|[ \t]+)[0-5]\d'
 
 
 def _city_map(city_timezones):
-    cities = dict(CITY_TIMEZONES)
+    cities = {}  # Only cities selected by users are added to message parsing.
     for city, zone in (city_timezones or {}).items():
         name = ' '.join(city.casefold().split())
         if zone is None:
@@ -40,8 +28,8 @@ def _city_map(city_timezones):
 
 
 def resolve_timezone(value):
-    """Accept a supported city alias or an IANA timezone name."""
-    name = CITY_TIMEZONES.get(value.strip().casefold(), value.strip())
+    """Validate an IANA timezone name (settings derive this from the city record)."""
+    name = value.strip()
     try:
         return ZoneInfo(name).key
     except (ZoneInfoNotFoundError, ValueError) as exc:
@@ -51,7 +39,8 @@ def resolve_timezone(value):
 def find_times(text, city_timezones=None):
     """Return (original expression, hour, minute, optional city timezone)."""
     cities = _city_map(city_timezones)
-    city_pattern = '(?:' + '|'.join(re.escape(c) for c in sorted(cities, key=len, reverse=True)) + ')'
+    city_pattern = ('(?:' + '|'.join(re.escape(c) for c in sorted(cities, key=len, reverse=True)) + ')'
+                    if cities else r'(?!)')
     city_suffix = r'[ \t]+(?:(?:in|at|в|по)[ \t]+)?(?P<city>' + city_pattern + r')(?!\w)'
     pattern = re.compile(
         r'(?<![\w/.:\-])(?:(?P<clock>' + _CLOCK + r')(?:' + city_suffix + r')?'

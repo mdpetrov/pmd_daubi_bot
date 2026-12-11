@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 import re
 import logging
+import secrets
 from datetime import datetime, timedelta
 
 # Custom packages
@@ -21,7 +22,8 @@ from pmd_daubi_bot.chat_message_store import ChatMessageStore
 from pmd_daubi_bot.phrase_operation import PhraseOperations
 from pmd_daubi_bot.reply_retrieval import classify_message
 from pmd_daubi_bot.ready_poll_helpers import next_poll_unpin_time, prune_ready_poll_pins
-from pmd_daubi_bot.time_conversion import DEFAULT_TIMEZONE, build_time_reply, resolve_timezone
+from pmd_daubi_bot.time_conversion import DEFAULT_TIMEZONE, build_time_reply
+from pmd_daubi_bot.city_lookup import search_cities, get_city, user_city, user_timezone, city_label
 
 from pmd_daubi_bot.lfp_helpers import (
     lfp_parse_time_and_quorum,
@@ -60,6 +62,65 @@ PhO = PhraseOperations(config=config)
 random.seed(datetime.now().timestamp())
 
 ACTIVE_CHAT_MEMBER_STATUSES = {'creator', 'administrator', 'member'}
+CITY_SEARCHES = {}
+
+
+def show_settings(chat_id, user_id):
+    CITY_SEARCHES.pop(user_id, None)
+    bot.clear_step_handler_by_chat_id(chat_id)
+    params = PO.load_params(chat_id)
+    city = user_city(params)
+    label = city_label(city) if city else 'не выбран (по умолчанию Москва)'
+    markup = quick_markup({'Изменить город': {'callback_data': 'settings:change'}})
+    BO.send_message(chat_id, text=f'Настройки\nТвой город: {label}', params=params, reply_markup=markup)
+    PO.save_params(chat_id, params)
+
+
+def is_city_search_message(message):
+    if message.chat.type != 'private' or message.from_user.id not in CITY_SEARCHES:
+        return False
+    if (message.text or '').startswith('/'):
+        CITY_SEARCHES.pop(message.from_user.id, None)
+        return False
+    return True
+
+
+@bot.message_handler(content_types=['text', 'photo', 'sticker', 'document', 'voice', 'audio',
+                                    'video', 'animation', 'contact', 'location', 'video_note', 'poll', 'dice'],
+                     func=is_city_search_message)
+def get_message_city_search(message):
+    user_id = message.from_user.id
+    params = PO.load_params(message.chat.id)
+    state = CITY_SEARCHES[user_id]
+    token = secrets.token_hex(4)
+    state.update(token=token, candidates=[])
+    candidates = search_cities(message.text) if message.text else []
+    markup = types.InlineKeyboardMarkup()
+    for city in candidates:
+        city_id = str(city['geonameid'])
+        state['candidates'].append(city_id)
+        markup.add(types.InlineKeyboardButton(
+            city_label(city),
+            callback_data=f'settings:select:{token}:{city_id}',
+        ))
+    markup.add(types.InlineKeyboardButton('Отмена', callback_data=f'settings:cancel:{token}'))
+    text = ('Выбери свой город или напиши другое название. Для уточнения можно добавить код страны и региона через запятую:'
+            if candidates else 'Город не найден. Напиши другое название города текстом.')
+    BO.send_message(message.chat.id, text=text, params=params, reply_markup=markup)
+    PO.save_params(message.chat.id, params)
+
+
+def register_bot_commands():
+    bot.set_my_commands([
+        types.BotCommand('start', 'Информация о боте'),
+        types.BotCommand('settings', 'Настройки города'),
+        types.BotCommand('add_phrase', 'Добавить фразу'),
+    ], scope=types.BotCommandScopeAllPrivateChats())
+    bot.set_my_commands([
+        types.BotCommand('ready_check', 'Проверка готовности'),
+        types.BotCommand('ready_poll', 'Опрос готовности'),
+        types.BotCommand('timezones', 'Часовые пояса участников'),
+    ], scope=types.BotCommandScopeAllGroupChats())
 
 
 def _coerce_chat_id(chat_id):
@@ -99,6 +160,8 @@ def get_current_user_group_chats(user_id):
 
 @bot.message_handler(commands=['start'], chat_types=['private'], func=lambda m: (time.time() - m.date <= 10))
 def get_message_start(message):
+    CITY_SEARCHES.pop(message.from_user.id, None)
+    bot.clear_step_handler_by_chat_id(message.chat.id)
     # Track user in chat
     local_params = PO.load_params(message.chat.id)
     start_text = '''ДАУБИ БОТ 
@@ -107,11 +170,11 @@ def get_message_start(message):
     /ready_check - Провести проверку готовности (только в групповых чатах)
     /ready_poll - Проверка готовности с опросом "Буду играть сегодня?" (только в групповых чатах)
     /add_phrase - Добавить фразу (только в ЛС)
-    /timezone [город или IANA-зона] - свой часовой пояс (в ЛС)
-    /city [город[, IANA-зона]] - свой город (в ЛС)
+    /settings - выбрать свой город в меню (в ЛС)
     /timezones - часовые пояса участников группы
 '''
-    BO.send_message(message.chat.id, text=start_text, params=local_params)
+    markup = quick_markup({'Настройки': {'callback_data': 'settings:open'}})
+    BO.send_message(message.chat.id, text=start_text, params=local_params, reply_markup=markup)
     PO.save_params(message.chat.id, local_params)
 
 @bot.message_handler(commands=['add_phrase'], chat_types=['private'], func=lambda m: (time.time() - m.date <= 5))
@@ -131,7 +194,21 @@ def get_message_add_phrase(message):
     
     PO.save_params(message.chat.id, local_params)
 
+def handle_settings_interrupt(message):
+    command = (message.text or '').split(maxsplit=1)
+    command = command[0].split('@', 1)[0].lower() if command else ''
+    if command == '/start':
+        get_message_start(message)
+        return True
+    if command in {'/settings', '/city', '/timezone', '/cancel'}:
+        get_message_settings(message)
+        return True
+    return False
+
+
 def check_phrase(message, target_chat_id):
+    if handle_settings_interrupt(message):
+        return
     local_params = PO.load_params(message.chat.id)
     if message.text:
         phrase = message.text
@@ -140,6 +217,8 @@ def check_phrase(message, target_chat_id):
         PO.save_params(message.chat.id, local_params)
 
 def add_phrase(message, phrase, target_chat_id):
+    if handle_settings_interrupt(message):
+        return
     local_params = PO.load_params(message.chat.id)
     if message.text:
         answer = message.text.strip()
@@ -299,44 +378,60 @@ def get_message_lfp(message):
     PO.save_params(message.chat.id, local_params)
     LO.write_log(chat_id=message.chat.id, text="Params saved after LFP session creation")
 
-@bot.message_handler(commands=['timezone'], chat_types=['private'])
-def get_message_timezone(message):
+@bot.message_handler(commands=['settings', 'city', 'timezone', 'cancel'], chat_types=['private'])
+def get_message_settings(message):
+    show_settings(message.chat.id, message.from_user.id)
+
+
+@bot.message_handler(commands=['settings'], chat_types=['group', 'supergroup'])
+def get_message_group_settings(message):
     params = PO.load_params(message.chat.id)
-    argument = message.text.split(maxsplit=1)
-    if len(argument) == 1:
-        text = f"Твой часовой пояс: {params.get('timezone', DEFAULT_TIMEZONE)}\n/timezone Barcelona или /timezone Europe/Madrid"
-    else:
-        try:
-            zone = resolve_timezone(argument[1])
-            if zone != params.get('timezone'):
-                params.pop('city', None)
-            params['timezone'] = zone
-            text = f"Твой часовой пояс: {params['timezone']}"
-        except ValueError:
-            text = 'Неизвестный город или часовой пояс. Пример: /timezone Europe/Madrid'
-    BO.send_message(message.chat.id, text=text, params=params)
+    BO.send_message(message.chat.id, text='Открой личный чат с ботом и выбери /settings в меню команд.', params=params)
     PO.save_params(message.chat.id, params)
 
 
-@bot.message_handler(commands=['city'], chat_types=['private'])
-def get_message_city(message):
+@bot.callback_query_handler(func=lambda c: c.data and c.data.startswith('settings:'))
+def handle_settings_callback(call):
+    user_id = call.from_user.id
+    message = call.message
+    if not message or message.chat.type != 'private' or message.chat.id != user_id:
+        bot.answer_callback_query(call.id, 'Открой настройки в личном чате с ботом.')
+        return
+    action = call.data.split(':')
+    if action == ['settings', 'open']:
+        bot.answer_callback_query(call.id)
+        show_settings(message.chat.id, user_id)
+        return
+    if action == ['settings', 'change']:
+        bot.clear_step_handler_by_chat_id(message.chat.id)
+        token = secrets.token_hex(4)
+        CITY_SEARCHES[user_id] = {'token': token, 'candidates': []}
+        params = PO.load_params(message.chat.id)
+        markup = quick_markup({'Отмена': {'callback_data': f'settings:cancel:{token}'}})
+        bot.answer_callback_query(call.id)
+        BO.send_message(message.chat.id, text='Напиши название своего города:', params=params, reply_markup=markup)
+        PO.save_params(message.chat.id, params)
+        return
+    state = CITY_SEARCHES.get(user_id)
+    if not state or len(action) < 3 or action[2] != state['token']:
+        bot.answer_callback_query(call.id, 'Этот поиск уже закрыт. Открой /settings.')
+        return
+    if action[1] == 'cancel':
+        bot.answer_callback_query(call.id)
+        show_settings(message.chat.id, user_id)
+        return
+    if action[1] != 'select' or len(action) != 4 or action[3] not in state['candidates']:
+        bot.answer_callback_query(call.id, 'Выбери город из результатов поиска.')
+        return
+    city = get_city(action[3])
+    if not city:
+        bot.answer_callback_query(call.id, 'Город не найден. Повтори поиск.')
+        return
     params = PO.load_params(message.chat.id)
-    argument = message.text.split(maxsplit=1)
-    if len(argument) == 1:
-        text = f"Твой город: {params.get('city', 'не указан')}\n/city Barcelona или /city Limassol, Asia/Nicosia"
-    else:
-        try:
-            values = argument[1].split(',', maxsplit=1)
-            city = ' '.join(values[0].split())
-            if not city or len(city) > 80:
-                raise ValueError('City must be 1–80 characters')
-            zone = resolve_timezone(values[1] if len(values) == 2 else city)
-            params.update(city=city, timezone=zone)
-            text = f'Твой город: {city}; часовой пояс: {zone}'
-        except ValueError:
-            text = 'Укажи известный город или город с IANA-зоной: /city Limassol, Asia/Nicosia'
-    BO.send_message(message.chat.id, text=text, params=params)
+    params.update(city_id=str(city['geonameid']), city=city['name'], timezone=city['timezone'])
     PO.save_params(message.chat.id, params)
+    bot.answer_callback_query(call.id, 'Город сохранён')
+    show_settings(message.chat.id, user_id)
 
 
 @bot.message_handler(commands=['timezones'], chat_types=['group', 'supergroup'])
@@ -347,7 +442,7 @@ def get_message_timezones(message):
     zones, _ = PO.get_chat_time_preferences(message.chat.id, params)
     text = 'Часовые пояса участников: ' + ', '.join(zones)
     if len(message.text.split(maxsplit=1)) > 1:
-        text += '\nСписок собирается из личных настроек участников: /timezone и /city в ЛС.'
+        text += '\nСписок собирается по городам участников. Выбери свой город в /settings в ЛС.'
     for start in range(0, len(text), 4000):
         BO.send_message(message.chat.id, text=text[start:start + 4000], params=params)
     PO.save_params(message.chat.id, params)
@@ -380,7 +475,7 @@ def get_message_group(message):
         user_params = PO.load_user_params(message.from_user.id)
         zones, cities = PO.get_chat_time_preferences(message.chat.id, local_params)
         conversion = build_time_reply(
-            message.text, user_params.get('timezone', DEFAULT_TIMEZONE), zones,
+            message.text, user_timezone(user_params), zones,
             city_timezones=cities,
         )
         if conversion:
@@ -498,4 +593,8 @@ def handle_lfp_callback(call):
         
 if __name__ == '__main__':
     logging.info('Start the bot')
+    try:
+        register_bot_commands()
+    except Exception:
+        logging.exception('Cannot update bot command menu')
     bot.polling(none_stop=True, interval=1) #обязательная для работы бота
