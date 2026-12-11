@@ -246,8 +246,9 @@ when conversion crosses midnight. Dates in the message have no effect. This
 is a deliberately small pattern recognizer: ordinary pairs of numbers may
 match, and unsupported phrasing may be missed. At most three expressions are
 converted; long output is split into Telegram-sized replies. Converted messages
-quote the detected input and show only the other destination zones, excluding
-both the author's saved timezone and the time's resolved source timezone.
+quote the detected input and show the other chat users' destination zones,
+excluding only the author's saved timezone. An explicit city source remains in
+the output when another chat user uses that timezone.
 Different timezone names remain separate even when their current offsets are
 equal. Recognized times do not also receive a random bot reply; when there are
 no other destination zones, the bot stays silent.

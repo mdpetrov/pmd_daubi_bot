@@ -387,7 +387,9 @@ def get_message_settings(message):
 
 @bot.message_handler(commands=['settings'], chat_types=['group', 'supergroup'])
 def get_message_group_settings(message):
+    PO.update_user_chat(message.from_user.id, message.chat.id)
     params = PO.load_params(message.chat.id)
+    PO.track_chat_user(message.chat.id, message.from_user.id, params)
     BO.send_message(message.chat.id, text='Открой личный чат с ботом и выбери /settings в меню команд.', params=params)
     PO.save_params(message.chat.id, params)
 
@@ -432,14 +434,16 @@ def handle_settings_callback(call):
     params = PO.load_params(message.chat.id)
     params.update(city_id=str(city['geonameid']), city=city['name'], timezone=city['timezone'])
     PO.save_params(message.chat.id, params)
+    for chat_id in params.get('chats', {}):
+        PO.register_chat_user(chat_id, user_id)
     bot.answer_callback_query(call.id, 'Город сохранён')
     show_settings(message.chat.id, user_id)
 
 
 @bot.message_handler(commands=['timezones'], chat_types=['group', 'supergroup'])
 def get_message_timezones(message):
-    params = PO.load_params(message.chat.id)
     PO.update_user_chat(message.from_user.id, message.chat.id)
+    params = PO.load_params(message.chat.id)
     PO.track_chat_user(message.chat.id, message.from_user.id, params)
     zones, _ = PO.get_chat_time_preferences(message.chat.id, params)
     text = 'Часовые пояса участников: ' + ', '.join(zones)

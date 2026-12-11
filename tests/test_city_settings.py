@@ -20,6 +20,9 @@ from pmd_daubi_bot.time_conversion import DEFAULT_TIMEZONE, build_time_reply
 BARCELONA = '3128760'
 LIMASSOL = '146384'
 TBILISI = '611717'
+PAPHOS = '146214'
+MADRID = '3117735'
+BERLIN = '2950159'
 
 
 class CityLookupTests(unittest.TestCase):
@@ -147,6 +150,17 @@ class CitySettingsHandlerTests(unittest.TestCase):
         self.assertNotIn(20, self.scope['CITY_SEARCHES'])
         self.bot.get_chat_member.assert_not_called()
 
+    def test_selecting_city_adds_known_chat_user_to_existing_participant_list(self):
+        params = self.po.load_params(-10)
+        params['timezone_user_ids'] = [99]
+        self.po.save_params(-10, params)
+        self.po.save_user_params(20, {'chats': {'-10': 'Group'}})
+        self.select_city()
+        params = self.po.load_params(-10)
+        self.assertEqual(set(params['timezone_user_ids']), {20, 99})
+        self.assertEqual(set(self.po.get_chat_time_preferences(-10, params)[0]),
+                         {'Europe/Madrid', DEFAULT_TIMEZONE})
+
     def test_retry_after_unknown_or_nontext(self):
         self.change_city('DefinitelyNoSuchCity123456789')
         self.assertEqual(self.scope['CITY_SEARCHES'][20]['candidates'], [])
@@ -222,7 +236,7 @@ class CitySettingsHandlerTests(unittest.TestCase):
         self.scope['get_message_group'](self.message('18:30 Tbilisi', chat_id=-10, chat_type='group'))
         reply = self.bo.send_message.call_args.kwargs['text']
         self.assertIn('Europe/Madrid:', reply)
-        self.assertNotIn('Asia/Tbilisi:', reply)
+        self.assertIn('Asia/Tbilisi:', reply)
         self.assertNotIn('Europe/Moscow:', reply)
         self.phrases.decide_free_speech.assert_not_called()
         self.scope['prune_ready_poll_pins'].assert_called_once()
@@ -247,9 +261,48 @@ class CitySettingsHandlerTests(unittest.TestCase):
         self.scope['get_message_group'](self.message('шесть Барселона', chat_id=-10, chat_type='group'))
         reply = self.bo.send_message.call_args.kwargs['text']
         self.assertIn('Europe/Moscow:', reply)
-        self.assertNotIn('Europe/Madrid:', reply)
+        self.assertIn('Europe/Madrid:', reply)
         self.assertNotIn('Asia/Tbilisi:', reply)
         self.phrases.decide_free_speech.assert_not_called()
+
+    def test_group_entry_bootstraps_other_users_and_outputs_every_other_zone(self):
+        self.po.save_user_params(20, {'city_id': MADRID, 'chats': {}})
+        for uid, city_id in ((21, PAPHOS), (23, BERLIN), (24, PAPHOS), (25, MADRID)):
+            self.po.save_user_params(uid, {'city_id': city_id, 'chats': {'-10': 'Group'}})
+        self.po.save_user_params(22, {'chats': {'-10': 'Group'}})
+        self.po.save_user_params(26, {'city_id': TBILISI, 'chats': {'-11': 'Other Group'}})
+        for text in ('18:30 Paphos', '18:30'):
+            with self.subTest(text=text):
+                self.bo.reset_mock()
+                self.scope['get_message_group'](self.message(text, chat_id=-10, chat_type='group'))
+                self.bo.send_message.assert_called_once()
+                reply = self.bo.send_message.call_args.kwargs['text']
+                labels = [line.split(': ', 1)[0] for line in reply.splitlines()[1:]]
+                self.assertEqual(set(labels), {'Asia/Nicosia', 'Europe/Moscow', 'Europe/Berlin'})
+                self.assertEqual(len(labels), 3)
+                self.assertNotIn('Europe/Madrid:', reply)
+                self.phrases.decide_free_speech.assert_not_called()
+        tracked = self.po.load_params(-10)['timezone_user_ids']
+        self.assertEqual(set(tracked), {20, 21, 22, 23, 24, 25})
+        self.assertEqual(len(tracked), 6)
+
+    def test_bot_sender_is_not_collected_as_timezone_participant(self):
+        message = self.message('18:30', user_id=30, chat_id=-10, chat_type='group')
+        message.from_user.is_bot = True
+        self.scope['get_message_group'](message)
+        self.assertNotIn(30, self.po.load_params(-10).get('timezone_user_ids', []))
+
+    def test_existing_partial_participant_list_reconciles_saved_associations_once(self):
+        params = self.po.load_params(-10)
+        params['timezone_user_ids'] = [20]
+        self.po.save_user_params(21, {'city_id': PAPHOS, 'chats': {'-10': 'Group'}})
+        self.po.track_chat_user(-10, 20, params)
+        self.assertEqual(params['timezone_user_ids'], [20, 21])
+        self.po.save_params(-10, params)
+        params = self.po.load_params(-10)
+        with patch('pmd_daubi_bot.params_operation.Path.glob', side_effect=AssertionError('repeated global scan')):
+            self.po.track_chat_user(-10, 22, params)
+        self.assertEqual(params['timezone_user_ids'], [20, 21, 22])
 
     def test_register_commands_uses_private_and_group_scopes(self):
         self.bot.set_my_commands.assert_not_called()

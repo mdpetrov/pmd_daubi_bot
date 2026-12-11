@@ -127,10 +127,17 @@ class TimeConversionTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(find_times(text)[0][1:4], (hour, 0, zone))
 
-    def test_author_and_explicit_source_zones_are_both_excluded(self):
+    def test_only_author_zone_is_excluded_explicit_source_is_retained(self):
         reply = convert('18:30 Barcelona', source_timezone='Asia/Tbilisi',
                         target_timezones=['Asia/Tbilisi', 'Europe/Madrid', 'Europe/Moscow'], now=WINTER)
-        self.assertEqual(reply.splitlines(), ['«18:30 Barcelona»', 'Europe/Moscow: 20:30'])
+        self.assertEqual(reply.splitlines(), ['«18:30 Barcelona»', 'Europe/Madrid: 18:30', 'Europe/Moscow: 20:30'])
+
+    def test_explicit_paphos_time_includes_all_other_chat_zones(self):
+        reply = convert('18:30 Paphos', source_timezone='Europe/Madrid',
+                        target_timezones=['Europe/Madrid', 'Asia/Nicosia', 'Europe/Moscow',
+                                          'Europe/Berlin', 'Asia/Nicosia'], now=WINTER)
+        self.assertEqual(reply.splitlines(), ['«18:30 Paphos»', 'Asia/Nicosia: 18:30',
+                                              'Europe/Moscow: 19:30', 'Europe/Berlin: 17:30'])
 
     def test_selected_alias_disambiguates_global_dictionary_city(self):
         self.assertEqual(find_times('six in Barcelona')[0][3], 'Europe/Madrid')

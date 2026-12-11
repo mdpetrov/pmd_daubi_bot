@@ -98,7 +98,7 @@ def build_time_reply(text, source_timezone=DEFAULT_TIMEZONE, target_timezones=No
     for expression, hour, minute, city_zone in matches[:3]:
         expression = ' '.join(expression.split())
         source = city_zone or source_timezone or DEFAULT_TIMEZONE
-        eligible = [target for target in targets if target not in {source, source_timezone or DEFAULT_TIMEZONE}]
+        eligible = [target for target in targets if target != (source_timezone or DEFAULT_TIMEZONE)]
         if not eligible:
             continue
         source_now = now.astimezone(ZoneInfo(source))

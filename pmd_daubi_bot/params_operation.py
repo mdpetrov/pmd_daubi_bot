@@ -140,20 +140,31 @@ class ParamsOperations(object):
         chats = user_params.get('chats', {})
         return chats if chats else None
 
+    def register_chat_user(self, chat_id, user_id):
+        '''Keep the chat-side index in sync when a user/chat association is saved.'''
+        if not str(chat_id).startswith('-'):
+            return
+        params = self.load_params(chat_id)
+        if not params.get('timezone_users_indexed') or user_id not in params.get('timezone_user_ids', []):
+            self.track_chat_user(chat_id, user_id, params)
+            self.save_params(chat_id, params)
+
     def track_chat_user(self, chat_id, user_id, params):
         '''Remember observed users, bootstrapping old user/chat associations once.'''
-        if 'timezone_user_ids' not in params:
-            users = []
+        if not params.get('timezone_users_indexed'):
+            users = list(params.get('timezone_user_ids', []))
             for entry in Path(self.config.path['data_dir']).glob('*.param'):
                 if not entry.stem.isdigit() or int(entry.stem) <= 0:
                     continue
                 try:
                     user = self.load_user_params(int(entry.stem))
                     if str(chat_id) in {str(cid) for cid in user['chats']}:
-                        users.append(int(entry.stem))
+                        if int(entry.stem) not in users:
+                            users.append(int(entry.stem))
                 except (OSError, ValueError, TypeError):
                     continue
             params['timezone_user_ids'] = users
+            params['timezone_users_indexed'] = True
         if user_id not in params['timezone_user_ids']:
             params['timezone_user_ids'].append(user_id)
 
