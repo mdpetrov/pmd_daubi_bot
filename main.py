@@ -21,6 +21,7 @@ from pmd_daubi_bot.chat_message_store import ChatMessageStore
 from pmd_daubi_bot.phrase_operation import PhraseOperations
 from pmd_daubi_bot.reply_retrieval import classify_message
 from pmd_daubi_bot.ready_poll_helpers import next_poll_unpin_time, prune_ready_poll_pins
+from pmd_daubi_bot.time_conversion import DEFAULT_TIMEZONE, build_time_reply, resolve_timezone
 
 from pmd_daubi_bot.lfp_helpers import (
     lfp_parse_time_and_quorum,
@@ -106,6 +107,9 @@ def get_message_start(message):
     /ready_check - Провести проверку готовности (только в групповых чатах)
     /ready_poll - Проверка готовности с опросом "Буду играть сегодня?" (только в групповых чатах)
     /add_phrase - Добавить фразу (только в ЛС)
+    /timezone [город или IANA-зона] - свой часовой пояс (в ЛС)
+    /city [город[, IANA-зона]] - свой город (в ЛС)
+    /timezones - часовые пояса участников группы
 '''
     BO.send_message(message.chat.id, text=start_text, params=local_params)
     PO.save_params(message.chat.id, local_params)
@@ -173,6 +177,7 @@ def do_ready_check(message, with_poll):
     # Track user in chat
     PO.update_user_chat(message.from_user.id, message.chat.id, bot=bot)
     local_params = PO.load_params(message.chat.id)
+    PO.track_chat_user(message.chat.id, message.from_user.id, local_params)
     readycheck_cd = config.param_value['readycheck_cd']
     
     LO.write_log(message.chat.id, 'Trying to perform a ready check')
@@ -234,6 +239,7 @@ def get_message_lfp(message):
     PO.update_user_chat(message.from_user.id, message.chat.id, bot=bot)
     LO.write_log(chat_id=message.chat.id, text=f"LFP command received from user {message.from_user.id} ({getattr(message.from_user, 'username', None)})")
     local_params = PO.load_params(message.chat.id)
+    PO.track_chat_user(message.chat.id, message.from_user.id, local_params)
     LO.write_log(chat_id=message.chat.id, text="Loaded local_params for LFP")
     lfp_prune_and_autoclose(bot, BO, PO, LO, message.chat.id, local_params, config.param_value)
     LO.write_log(chat_id=message.chat.id, text="Pruned and autoclosing expired LFP sessions if any")
@@ -293,6 +299,60 @@ def get_message_lfp(message):
     PO.save_params(message.chat.id, local_params)
     LO.write_log(chat_id=message.chat.id, text="Params saved after LFP session creation")
 
+@bot.message_handler(commands=['timezone'], chat_types=['private'])
+def get_message_timezone(message):
+    params = PO.load_params(message.chat.id)
+    argument = message.text.split(maxsplit=1)
+    if len(argument) == 1:
+        text = f"Твой часовой пояс: {params.get('timezone', DEFAULT_TIMEZONE)}\n/timezone Barcelona или /timezone Europe/Madrid"
+    else:
+        try:
+            zone = resolve_timezone(argument[1])
+            if zone != params.get('timezone'):
+                params.pop('city', None)
+            params['timezone'] = zone
+            text = f"Твой часовой пояс: {params['timezone']}"
+        except ValueError:
+            text = 'Неизвестный город или часовой пояс. Пример: /timezone Europe/Madrid'
+    BO.send_message(message.chat.id, text=text, params=params)
+    PO.save_params(message.chat.id, params)
+
+
+@bot.message_handler(commands=['city'], chat_types=['private'])
+def get_message_city(message):
+    params = PO.load_params(message.chat.id)
+    argument = message.text.split(maxsplit=1)
+    if len(argument) == 1:
+        text = f"Твой город: {params.get('city', 'не указан')}\n/city Barcelona или /city Limassol, Asia/Nicosia"
+    else:
+        try:
+            values = argument[1].split(',', maxsplit=1)
+            city = ' '.join(values[0].split())
+            if not city or len(city) > 80:
+                raise ValueError('City must be 1–80 characters')
+            zone = resolve_timezone(values[1] if len(values) == 2 else city)
+            params.update(city=city, timezone=zone)
+            text = f'Твой город: {city}; часовой пояс: {zone}'
+        except ValueError:
+            text = 'Укажи известный город или город с IANA-зоной: /city Limassol, Asia/Nicosia'
+    BO.send_message(message.chat.id, text=text, params=params)
+    PO.save_params(message.chat.id, params)
+
+
+@bot.message_handler(commands=['timezones'], chat_types=['group', 'supergroup'])
+def get_message_timezones(message):
+    params = PO.load_params(message.chat.id)
+    PO.update_user_chat(message.from_user.id, message.chat.id)
+    PO.track_chat_user(message.chat.id, message.from_user.id, params)
+    zones, _ = PO.get_chat_time_preferences(message.chat.id, params)
+    text = 'Часовые пояса участников: ' + ', '.join(zones)
+    if len(message.text.split(maxsplit=1)) > 1:
+        text += '\nСписок собирается из личных настроек участников: /timezone и /city в ЛС.'
+    for start in range(0, len(text), 4000):
+        BO.send_message(message.chat.id, text=text[start:start + 4000], params=params)
+    PO.save_params(message.chat.id, params)
+
+
 @bot.message_handler(chat_types=['group', 'supergroup'], content_types=['text'])
 def get_message_group(message):
     is_fresh = time.time() - message.date <= 10
@@ -307,13 +367,27 @@ def get_message_group(message):
     PO.update_user_chat(message.from_user.id, message.chat.id, bot=bot)
     # Lazy auto-close expired LFP sessions on any group text
     local_params = PO.load_params(message.chat.id)
+    if not getattr(message.from_user, 'is_bot', False):
+        PO.track_chat_user(message.chat.id, message.from_user.id, local_params)
     prune_ready_poll_pins(bot, LO, message.chat.id, local_params, time.time())
     lfp_prune_and_autoclose(bot, BO, PO, LO, message.chat.id, local_params, config.param_value)
     PO.save_params(message.chat.id, local_params)
     # Reload to continue normal processing with freshest params
     local_params = PO.load_params(message.chat.id)
     excluded, is_reply = classify_message(message, BOT_USER_ID)
-    if not excluded:
+    conversion = None
+    if not excluded and not message.text.startswith('/') and not getattr(message.from_user, 'is_bot', False):
+        user_params = PO.load_user_params(message.from_user.id)
+        zones, cities = PO.get_chat_time_preferences(message.chat.id, local_params)
+        conversion = build_time_reply(
+            message.text, user_params.get('timezone', DEFAULT_TIMEZONE), zones,
+            city_timezones=cities,
+        )
+        if conversion:
+            for start in range(0, len(conversion), 4000):
+                BO.send_message(message.chat.id, text=conversion[start:start + 4000], params=local_params,
+                                reply_to_message_id=message.message_id)
+    if not excluded and not conversion:
         should_respond, reason, phrase = PhO.decide_free_speech(
             message.text, message.chat.id, is_reply=is_reply
         )
@@ -367,6 +441,7 @@ def handle_lfp_callback(call):
     PO.update_user_chat(call.from_user.id, call.message.chat.id, bot=bot)
     chat_id = call.message.chat.id
     local_params = PO.load_params(chat_id)
+    PO.track_chat_user(chat_id, call.from_user.id, local_params)
     lfp_prune_and_autoclose(bot, BO, PO, LO, chat_id, local_params, config.param_value)
     data = call.data.split(':')
     if len(data) != 3:

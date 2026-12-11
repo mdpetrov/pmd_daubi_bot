@@ -193,6 +193,58 @@ manual evaluation. Training does not claim a held-out conversational quality
 score. Load only trusted `joblib` files because deserialization can execute
 Python code.
 
+## Clock-time conversion
+
+The bot replies to group messages containing simple clock patterns such as
+`18:30`, `18-30`, `18 30`, or `18 часов` (also `час`/`часа`). An hour next to a
+recognized city also works: `6 in Paphos`, `seven in Barcelona`, or `18 в Москве`.
+If the message contains exactly one recognized city and one bare hour, they
+can appear apart: `В Барселоне играем в 18`. Numeric hours use the 24-hour clock;
+English and Russian words one through twelve are supported with a city.
+Slashes are not time separators. Dates and AM/PM are not interpreted.
+
+Set your source timezone in a private message to the bot:
+
+```text
+/timezone Barcelona
+/timezone Europe/Madrid
+```
+
+With no argument, `/timezone` shows your current setting. A city next to the
+time takes priority, followed by a single recognized city elsewhere in the
+message, then your setting. The fallback is `Europe/Moscow`.
+
+Save your city in private messages. Known city names resolve locally; a custom
+city requires an explicit timezone:
+
+```text
+/city Barcelona
+/city Limassol, Asia/Nicosia
+```
+
+Saved city names become recognized aliases within the user's groups. A city
+configured with conflicting timezones by different users is ignored. Changing
+`/timezone` clears the saved city when its timezone would become stale.
+
+In a group, `/timezones` is read-only: destinations are the distinct current
+timezones of users the bot has observed in that chat. A user without a setting
+contributes Moscow. There is no administrator-maintained list and old target
+lists are ignored. Existing saved user/chat associations are imported once per
+chat; Telegram does not provide a complete group member list. The bot then
+tracks new speakers and reads their latest settings locally.
+
+Settings survive bot restarts. Supported
+city aliases cover Moscow, Paphos, Barcelona, Madrid, London, Berlin, Tbilisi,
+and Yerevan in English and Russian; other locations can be configured by IANA
+name. Install `requirements.txt` to supply timezone data on Windows as well.
+
+Conversions use **current** seasonal UTC offsets and show `HH:MM` only, even
+when conversion crosses midnight. Dates in the message have no effect. This
+is a deliberately small pattern recognizer: ordinary pairs of numbers may
+match, and unsupported phrasing may be missed. At most three expressions are
+converted; long output is split into Telegram-sized replies. Converted messages do not also receive a random bot
+reply. No external parsing or city-lookup service is called.
+
 ## Tests
 
 Run the TF-IDF and source-preparation tests from the project root:

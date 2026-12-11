@@ -1,6 +1,9 @@
 import json
 import os
 import time
+from copy import deepcopy
+from pathlib import Path
+from pmd_daubi_bot.time_conversion import DEFAULT_TIMEZONE
 
 class ParamsOperations(object):
     def __init__(self, config):
@@ -29,7 +32,7 @@ class ParamsOperations(object):
                 raise TypeError(error_text)
             params = self.check_params(params)
         else:
-            params = self.def_params
+            params = deepcopy(self.def_params)
         return params
 
     def save_params(self, chat_id, params):
@@ -50,7 +53,7 @@ class ParamsOperations(object):
         def_params = self.def_params
         for k,v in def_params.items():
             if k not in params.keys():
-                params[k] = v
+                params[k] = deepcopy(v)
         return params
     
     def load_user_params(self, user_id):
@@ -135,3 +138,36 @@ class ParamsOperations(object):
         user_params = self.load_user_params(user_id)
         chats = user_params.get('chats', {})
         return chats if chats else None
+
+    def track_chat_user(self, chat_id, user_id, params):
+        '''Remember observed users, bootstrapping old user/chat associations once.'''
+        if 'timezone_user_ids' not in params:
+            users = []
+            for entry in Path(self.config.path['data_dir']).glob('*.param'):
+                if not entry.stem.isdigit() or int(entry.stem) <= 0:
+                    continue
+                try:
+                    user = self.load_user_params(int(entry.stem))
+                    if str(chat_id) in {str(cid) for cid in user['chats']}:
+                        users.append(int(entry.stem))
+                except (OSError, ValueError, TypeError):
+                    continue
+            params['timezone_user_ids'] = users
+        if user_id not in params['timezone_user_ids']:
+            params['timezone_user_ids'].append(user_id)
+
+    def get_chat_time_preferences(self, chat_id, params):
+        '''Load current settings of users observed in this chat, without member APIs.'''
+        zones, cities = [], {}
+        for user_id in params.get('timezone_user_ids', []):
+            user = self.load_user_params(user_id)
+            zone = user.get('timezone') or DEFAULT_TIMEZONE
+            if zone not in zones:
+                zones.append(zone)
+            city = ' '.join(user.get('city', '').casefold().split())
+            if city:
+                if city in cities and cities[city] != zone:
+                    cities[city] = None  # An ambiguous city must not choose an arbitrary user's zone.
+                else:
+                    cities[city] = zone
+        return zones or [DEFAULT_TIMEZONE], cities
