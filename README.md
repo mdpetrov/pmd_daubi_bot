@@ -210,22 +210,27 @@ a nearby larger city. Search and conversion work offline after dependencies
 are installed; no geocoding service is contacted.
 
 Use the Cancel button to return to settings, or send another city name to repeat
-search. Other commands interrupt the search. Legacy `/city` and `/timezone`
-commands open the settings menu and do not accept configuration arguments.
+search. Other commands interrupt the search. `/timezone` also opens settings to
+show the city-derived timezone. Legacy `/city` opens the same menu; neither
+command accepts configuration arguments.
 Settings survive restarts. Old unambiguous city names are resolved through the
 same dataset; timezone-only legacy settings are ignored. Without a selected or
 resolvable city, the default is Moscow (`Europe/Moscow`).
 
 The bot replies to group messages containing simple clock patterns such as
 `18:30`, `18-30`, `18 30`, or `18 часов` (also `час`/`часа`). A number or an English
-or Russian number-word from one through twelve next to a saved city also works.
+or Russian number-word from zero through twenty-three next to a city also works.
 If there is exactly one recognized city and one bare hour in the message, they
-can appear apart. City names and alternate spellings are recognized from the
-cities saved by users in that chat, rather than a global city-name regex.
+can appear apart. City names and alternate spellings are matched exactly using
+the same offline dictionary as settings, including cities nobody in the chat has
+selected. A cached alias lookup checks short city names rather than building a
+regex for the full dataset. Selected chat cities take precedence; otherwise a
+shared city name resolves to the most populous exact dictionary match. No
+grammatical forms are generated and city-name prefixes are not guessed.
 Numeric hours use the 24-hour clock. Slashes are not time separators. Dates and
 AM/PM are not interpreted.
 
-A city next to the time takes priority, followed by a single recognized city
+A city next to the time takes priority, followed by a single recognized city timezone
 elsewhere in the message, then the sender's city. A city alias shared by selected
 cities with conflicting timezones is ignored rather than guessed.
 
@@ -241,11 +246,15 @@ when conversion crosses midnight. Dates in the message have no effect. This
 is a deliberately small pattern recognizer: ordinary pairs of numbers may
 match, and unsupported phrasing may be missed. At most three expressions are
 converted; long output is split into Telegram-sized replies. Converted messages
-do not also receive a random bot reply.
+quote the detected input and show only the other destination zones, excluding
+both the author's saved timezone and the time's resolved source timezone.
+Different timezone names remain separate even when their current offsets are
+equal. Recognized times do not also receive a random bot reply; when there are
+no other destination zones, the bot stays silent.
 
 Install the updated requirements, including `geonamescache` and `tzdata`, before
 restarting the bot. At startup the bot registers private commands (`/start`,
-`/settings`, `/add_phrase`) and group commands (`/ready_check`, `/ready_poll`,
+`/settings`, `/timezone`, `/add_phrase`) and group commands (`/ready_check`, `/ready_poll`,
 `/timezones`) in Telegram's command menu. Registration failure is logged without
 preventing the bot from starting.
 

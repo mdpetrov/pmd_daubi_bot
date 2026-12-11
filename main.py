@@ -72,7 +72,7 @@ def show_settings(chat_id, user_id):
     city = user_city(params)
     label = city_label(city) if city else 'не выбран (по умолчанию Москва)'
     markup = quick_markup({'Изменить город': {'callback_data': 'settings:change'}})
-    BO.send_message(chat_id, text=f'Настройки\nТвой город: {label}', params=params, reply_markup=markup)
+    BO.send_message(chat_id, text=f'Настройки\nТвой город: {label}\nЧасовой пояс: {user_timezone(params)}', params=params, reply_markup=markup)
     PO.save_params(chat_id, params)
 
 
@@ -114,6 +114,7 @@ def register_bot_commands():
     bot.set_my_commands([
         types.BotCommand('start', 'Информация о боте'),
         types.BotCommand('settings', 'Настройки города'),
+        types.BotCommand('timezone', 'Мой часовой пояс'),
         types.BotCommand('add_phrase', 'Добавить фразу'),
     ], scope=types.BotCommandScopeAllPrivateChats())
     bot.set_my_commands([
@@ -171,6 +172,7 @@ def get_message_start(message):
     /ready_poll - Проверка готовности с опросом "Буду играть сегодня?" (только в групповых чатах)
     /add_phrase - Добавить фразу (только в ЛС)
     /settings - выбрать свой город в меню (в ЛС)
+    /timezone - посмотреть часовой пояс и выбрать город (в ЛС)
     /timezones - часовые пояса участников группы
 '''
     markup = quick_markup({'Настройки': {'callback_data': 'settings:open'}})
@@ -482,7 +484,7 @@ def get_message_group(message):
             for start in range(0, len(conversion), 4000):
                 BO.send_message(message.chat.id, text=conversion[start:start + 4000], params=local_params,
                                 reply_to_message_id=message.message_id)
-    if not excluded and not conversion:
+    if not excluded and conversion is None:
         should_respond, reason, phrase = PhO.decide_free_speech(
             message.text, message.chat.id, is_reply=is_reply
         )

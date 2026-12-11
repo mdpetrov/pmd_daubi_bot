@@ -1,6 +1,8 @@
 import unittest
 from datetime import datetime, timezone
 
+from pmd_daubi_bot.city_lookup import city_aliases, get_city, search_cities
+
 from pmd_daubi_bot.time_conversion import (
     DEFAULT_TIMEZONE, build_time_reply, find_times, resolve_timezone,
 )
@@ -8,8 +10,10 @@ from pmd_daubi_bot.time_conversion import (
 
 # These represent aliases of cities selected by participants, not a global lookup.
 SELECTED_CITIES = {
-    'paphos': 'Asia/Nicosia', 'barcelona': 'Europe/Madrid',
-    'барселоне': 'Europe/Madrid', 'moscow': 'Europe/Moscow', 'london': 'Europe/London',
+    alias: city['timezone']
+    for city in [get_city(city_id) for city_id in ('3128760', '524901', '2643743', '3117735')]
+                + search_cities('Paphos')[:1]
+    for alias in city_aliases(city)
 }
 
 
@@ -37,7 +41,7 @@ class TimeConversionTests(unittest.TestCase):
             ('six at Paphos', 6, 'Asia/Nicosia'),
             ('7 in Barcelona', 7, 'Europe/Madrid'),
             ('seven in Barcelona', 7, 'Europe/Madrid'),
-            ('19 в Барселоне', 19, 'Europe/Madrid'),
+            ('19 в Барселона', 19, 'Europe/Madrid'),
             ('18:30 Moscow', 18, 'Europe/Moscow'),
         ]:
             with self.subTest(text=text):
@@ -56,7 +60,7 @@ class TimeConversionTests(unittest.TestCase):
     def test_city_overrides_personal_timezone(self):
         reply = convert('18:30 in Barcelona', 'Asia/Tbilisi',
                                  ['Europe/Moscow'], now=WINTER)
-        self.assertIn('Europe/Madrid: 18:30', reply)
+        self.assertNotIn('Europe/Madrid:', reply)
         self.assertIn('Europe/Moscow: 20:30', reply)
 
     def test_personal_source_and_moscow_fallback(self):
@@ -67,8 +71,8 @@ class TimeConversionTests(unittest.TestCase):
 
     def test_current_season_offsets_and_midnight_are_clocks_only(self):
         self.assertIn('Europe/Moscow: 19:30', convert(
-            '18:30 Barcelona', target_timezones=['Europe/Moscow'], now=SUMMER))
-        reply = convert('23:30 London', target_timezones=['Europe/Moscow'], now=WINTER)
+            '18:30 Barcelona', source_timezone='Asia/Tbilisi', target_timezones=['Europe/Moscow'], now=SUMMER))
+        reply = convert('23:30 London', source_timezone='Asia/Tbilisi', target_timezones=['Europe/Moscow'], now=WINTER)
         self.assertIn('Europe/Moscow: 02:30', reply)
         self.assertNotIn('2026', reply)
         self.assertNotIn('tomorrow', reply)
@@ -95,10 +99,10 @@ class TimeConversionTests(unittest.TestCase):
     def test_city_names_are_regex_escaped(self):
         cities = {'St. Test': 'Asia/Nicosia'}
         self.assertEqual(recognize('18:30 in St. Test', cities)[0][3], 'Asia/Nicosia')
-        self.assertIsNone(recognize('18:30 in StX Test', cities)[0][3])
+        self.assertNotEqual(recognize('18:30 in StX Test', cities)[0][3], 'Asia/Nicosia')
 
     def test_one_city_and_one_hour_anywhere(self):
-        self.assertEqual(recognize('В Барселоне играем в 18')[0][1:4], (18, 0, 'Europe/Madrid'))
+        self.assertEqual(recognize('Барселона играем в 18')[0][1:4], (18, 0, 'Europe/Madrid'))
         self.assertEqual(recognize('Limassol we meet at six', {'Limassol': 'Asia/Nicosia'})[0][1:4],
                          (6, 0, 'Asia/Nicosia'))
         self.assertEqual(recognize('Barcelona we have 2 teams and 7 players'), [])
@@ -107,6 +111,46 @@ class TimeConversionTests(unittest.TestCase):
         cities = {'Limassol': 'Asia/Nicosia'}
         self.assertIsNone(recognize('Limassol and Barcelona: meet at 18:30', cities)[0][3])
         self.assertEqual(recognize('Limassol later; 18:30 in Barcelona', cities)[0][3], 'Europe/Madrid')
+
+    def test_real_catalogue_exact_aliases_work_without_saved_cities(self):
+        for text, hour, zone in (
+            ('18 in Moscow', 18, 'Europe/Moscow'),
+            ('18 Moskva', 18, 'Europe/Moscow'),
+            ('six at Paphos', 6, 'Asia/Nicosia'),
+            ('шесть Барселона', 6, 'Europe/Madrid'),
+            ('семь Мадрид', 7, 'Europe/Madrid'),
+            ('six in Madrid', 6, 'Europe/Madrid'),
+            ('twenty three in Madrid', 23, 'Europe/Madrid'),
+            ('двадцать три Москва', 23, 'Europe/Moscow'),
+            ('восемнадцать Paphos', 18, 'Asia/Nicosia'),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(find_times(text)[0][1:4], (hour, 0, zone))
+
+    def test_author_and_explicit_source_zones_are_both_excluded(self):
+        reply = convert('18:30 Barcelona', source_timezone='Asia/Tbilisi',
+                        target_timezones=['Asia/Tbilisi', 'Europe/Madrid', 'Europe/Moscow'], now=WINTER)
+        self.assertEqual(reply.splitlines(), ['«18:30 Barcelona»', 'Europe/Moscow: 20:30'])
+
+    def test_selected_alias_disambiguates_global_dictionary_city(self):
+        self.assertEqual(find_times('six in Barcelona')[0][3], 'Europe/Madrid')
+        self.assertEqual(find_times('six in Barcelona', {'barcelona': 'America/Caracas'})[0][3],
+                         'America/Caracas')
+
+    def test_global_city_matching_uses_exact_aliases_not_search_prefixes(self):
+        self.assertEqual(find_times('six in Moskvaaa'), [])
+        self.assertEqual(find_times('six in Barcel'), [])
+        self.assertEqual(find_times('Moscow'), [])
+
+    def test_same_offset_different_iana_destination_is_retained_once(self):
+        reply = convert('18:30 Barcelona', source_timezone='Europe/Madrid',
+                        target_timezones=['Europe/Madrid', 'Europe/Berlin', 'Europe/Berlin'], now=WINTER)
+        self.assertEqual(reply.splitlines(), ['«18:30 Barcelona»', 'Europe/Berlin: 18:30'])
+
+    def test_no_eligible_target_has_no_conversion_output(self):
+        self.assertEqual(convert('18:30', source_timezone='Europe/Moscow',
+                                 target_timezones=['Europe/Moscow'], now=WINTER), '')
+        self.assertIsNone(convert('hello', target_timezones=['Europe/Moscow'], now=WINTER))
 
 
 if __name__ == '__main__':

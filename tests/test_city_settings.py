@@ -214,18 +214,42 @@ class CitySettingsHandlerTests(unittest.TestCase):
         self.po.track_chat_user(-10, 21, params)
         self.po.save_params(-10, params)
         self.po.save_user_params(21, {'city_id': TBILISI, 'chats': {'-10': 'Group'}})
+        self.po.save_user_params(22, {'city_id': BARCELONA, 'chats': {'-10': 'Group'}})
+        self.po.update_user_chat(22, -10)
+        params = self.po.load_params(-10)
+        self.po.track_chat_user(-10, 22, params)
+        self.po.save_params(-10, params)
         self.scope['get_message_group'](self.message('18:30 Tbilisi', chat_id=-10, chat_type='group'))
         reply = self.bo.send_message.call_args.kwargs['text']
-        self.assertIn('Asia/Tbilisi: 18:30', reply)
-        self.assertIn('Europe/Moscow: 17:30', reply)
+        self.assertIn('Europe/Madrid:', reply)
+        self.assertNotIn('Asia/Tbilisi:', reply)
+        self.assertNotIn('Europe/Moscow:', reply)
         self.phrases.decide_free_speech.assert_not_called()
         self.scope['prune_ready_poll_pins'].assert_called_once()
 
     def test_legacy_timezone_only_sender_uses_moscow(self):
         self.po.save_user_params(20, {'timezone': 'Asia/Tbilisi', 'chats': {}})
         self.scope['get_message_group'](self.message('18:30', chat_id=-10, chat_type='group'))
-        self.assertIn('Europe/Moscow: 18:30', self.bo.send_message.call_args.kwargs['text'])
-        self.assertNotIn('Asia/Tbilisi', self.bo.send_message.call_args.kwargs['text'])
+        self.bo.send_message.assert_not_called()
+        self.phrases.decide_free_speech.assert_not_called()
+
+    def test_only_author_zone_sends_neither_conversion_nor_random_phrase(self):
+        self.po.save_user_params(20, {'city_id': BARCELONA, 'chats': {}})
+        self.phrases.decide_free_speech.return_value = (True, 'random_no_match', 'Random phrase')
+        self.scope['get_message_group'](self.message('18:30', chat_id=-10, chat_type='group'))
+        self.bo.send_message.assert_not_called()
+        self.phrases.decide_free_speech.assert_not_called()
+
+    def test_group_city_word_time_uses_real_aliases_and_excludes_author(self):
+        self.po.save_user_params(20, {'city_id': TBILISI, 'chats': {}})
+        self.po.save_user_params(21, {'city_id': BARCELONA, 'chats': {'-10': 'Group'}})
+        self.po.update_user_chat(22, -10)
+        self.scope['get_message_group'](self.message('шесть Барселона', chat_id=-10, chat_type='group'))
+        reply = self.bo.send_message.call_args.kwargs['text']
+        self.assertIn('Europe/Moscow:', reply)
+        self.assertNotIn('Europe/Madrid:', reply)
+        self.assertNotIn('Asia/Tbilisi:', reply)
+        self.phrases.decide_free_speech.assert_not_called()
 
     def test_register_commands_uses_private_and_group_scopes(self):
         self.bot.set_my_commands.assert_not_called()
@@ -235,7 +259,8 @@ class CitySettingsHandlerTests(unittest.TestCase):
         self.assertEqual(group.kwargs['scope'].type, 'all_group_chats')
         self.assertIn('settings', [entry.command for entry in private.args[0]])
         self.assertNotIn('settings', [entry.command for entry in group.args[0]])
-        self.assertNotIn('timezone', [entry.command for entry in private.args[0]])
+        self.assertIn('timezone', [entry.command for entry in private.args[0]])
+        self.assertNotIn('timezone', [entry.command for entry in group.args[0]])
         self.assertIn('timezones', [entry.command for entry in group.args[0]])
 
     def test_real_dispatch_settings_interrupts_phrase_nextstep(self):
